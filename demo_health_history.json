@@ -1,0 +1,35 @@
+{
+  "2026-11-24": {
+    "mode": "demo",
+    "source": "iPhone Shortcuts simulation",
+    "date": "2026-11-24",
+    "steps": 7500,
+    "sleep_hours": 7,
+    "heart_rate": 72,
+    "fasting_glucose": 108,
+    "received_at": "2026-11-24T17:15:22.192618+09:00"
+  },
+  "2026-11-26": {
+    "mode": "demo",
+    "source": "iPhone Shortcuts simulation",
+    "date": "2026-11-26",
+    "steps": 7500,
+    "sleep_hours": 7,
+    "heart_rate": 72,
+    "fasting_glucose": 108,
+    "received_at": "2026-11-26T02:23:28.366680+09:00",
+    "workout_type": "실외 걷기",
+    "workout_minutes": 35,
+    "workout_avg_hr": 120,
+    "workout_hr_samples": [
+      100,
+      105,
+      118,
+      122,
+      125,
+      128,
+      124,
+      121
+    ]
+  }
+}
