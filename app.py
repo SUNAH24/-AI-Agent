@@ -51,6 +51,9 @@ for _scope in V6_KEYS:
 # V8.1 워치 운동 기록 처리 이력도 같은 로컬 저장소에 보관합니다.
 for _scope in V6_KEYS:
     V6_KEYS[_scope] += ("watch_"+_scope,)
+# V8.2 시연 사용자 유형(일반 시연 모드용) 상태도 로컬 저장소에 보관합니다.
+for _scope in V6_KEYS:
+    V6_KEYS[_scope] += ("persona_"+_scope,)
 
 def db_load(path, scope):
     with closing(sqlite3.connect(path, timeout=5)) as con, con:
@@ -118,7 +121,7 @@ def v6_rerun():
 
 
 # ---------------------------------------------------------------- 서비스 공통 설정
-APP_VERSION = "V8.1"
+APP_VERSION = "V8.2"
 # 개발·QA 기능(자동 테스트 버튼, 사용자 유형별 QA)은 URL에 ?dev=1 을 붙이거나 DIALIFE_DEV=1 일 때만 표시합니다.
 try:
     DEV_MODE = os.environ.get("DIALIFE_DEV") == "1" or st.query_params.get("dev") == "1"
@@ -340,12 +343,95 @@ def load_qa_case(case):
     st.session_state.simulation_meals = {}
     st.session_state.pending_goal_sim = None
 
+def persona_data(case, today):
+    """사용자 유형별 가상 데이터(실제 날짜 기준). QA 고정 모드와 같은 유형 정의를 사용합니다."""
+    sleep = 5.5 if case in ("수면 부족형", "복합 관리형") else 7.5
+    glucose = 135 if case in ("혈당 관리형", "복합 관리형") else 108
+    fat = 35.0 if case in ("체지방 관리형", "복합 관리형") else 25.0
+    steps = 3000 if case == "신체활동 부족형" else 6500
+    profile = dict(age=45, nutrition_eligible=True, ea_safety_confirmed=True, exercise_pattern=[["걷기", "중강도", 45]], nutrition_activity="보통",
+        fasting_glucose=glucose, bmi=23.0, waist=79, systolic=124, activity="주 1~2회", resistance_frequency="주 1~2회", sleep=sleep,
+        gender="여성", height_cm=165.0, weight_kg=62.6, ldl_mg_dl=100.0, hdl_mg_dl=50.0, triglycerides_mg_dl=120.0,
+        muscle_mass_kg=23.0, body_fat_mass_kg=round(62.6*fat/100, 1), body_fat_percent=fat, visceral_fat_level=5,
+        bmr_kcal=1300, activity_metabolism_kcal=500, smoking_status="비흡연", nutrition_goal="체중 유지")
+    kind = {"운동 목표 미달형": "목표 미달", "기록 부족형": "기록 부족", "신체활동 부족형": "목표 미달"}.get(case, "운동량 증가·목표 달성")
+    records, goals = make_demo_scenario(kind, today)
+    high_glucose = case in ("혈당 관리형", "복합 관리형")
+    glucose_series = [132, 128, 136, 130, 138, 129, 134] if high_glucose else [104, 108, 102, 106, 110, 103, 107]
+    sleep_offsets = [-0.3, 0.2, -0.1, 0.3, 0.0, -0.2, 0.1]
+    step_offsets = [-400, 300, -200, 500, 0, -300, 100]
+    base_hr = 78 if case == "신체활동 부족형" else 70
+    days = sorted(set(records) | {(today - timedelta(days=i)).isoformat() for i in range(7)})
+    sensors = {}
+    for i, day in enumerate(days):
+        day_sleep = round(sleep + sleep_offsets[i % 7], 1)
+        day_steps = max(0, steps + step_offsets[i % 7])
+        if day in records:
+            records[day].update(sleep=day_sleep, steps=day_steps, nutrition_complete=True)
+        sensors[day] = dict(mode="demo", source="시연 사용자 유형(가상)", steps=day_steps, sleep_hours=day_sleep,
+                            heart_rate=base_hr + i % 4, fasting_glucose=glucose_series[i % 7])
+    return profile, records, goals, sensors
+
+
+def _persona_reset_widgets():
+    clear_profile_widgets("demo")
+    for k in [x for x in st.session_state.keys() if str(x).startswith("daily_demo_") or str(x).startswith("watch_demo_")]:
+        st.session_state.pop(k, None)
+
+
+def apply_persona(case):
+    """선택한 유형의 데이터를 일반 시연 데이터로 불러옵니다. 처음 불러올 때 원래 시연 데이터를 백업합니다."""
+    state = st.session_state.get("persona_demo") or {}
+    backup = state.get("backup") if state.get("case") else deepcopy(
+        {k: st.session_state[k] for k in (*V6_KEYS["demo"], "pending_goal_sim") if k in st.session_state and k != "persona_demo"})
+    profile, records, goals, sensors = persona_data(case, date.today())
+    st.session_state.simulation_profile = profile
+    st.session_state.simulation_records = records
+    st.session_state.simulation_goal_sets = goals
+    st.session_state.simulation_messages = []
+    st.session_state.simulation_meals = {}
+    st.session_state.pending_goal_sim = None
+    st.session_state["adaptive_sim"] = {"history": {}, "approvals": []}
+    st.session_state["v6_reports_demo"] = {}
+    st.session_state.pop("n61_demo", None)  # 알림 이력은 새 사용자 기준으로 다시 생성
+    st.session_state["persona_demo"] = {"case": case, "sensors": sensors, "backup": backup}
+    _persona_reset_widgets()
+    v6_rerun()
+
+
+def restore_persona():
+    state = st.session_state.get("persona_demo") or {}
+    backup = state.get("backup")
+    if backup is None:
+        st.session_state["persona_demo"] = {}
+        v6_rerun()
+    for k in (*V6_KEYS["demo"], "pending_goal_sim"):
+        if k != "persona_demo":
+            st.session_state.pop(k, None)
+    st.session_state.update(deepcopy(backup))
+    st.session_state["persona_demo"] = {}
+    _persona_reset_widgets()
+    v6_rerun()
+
+
 st.sidebar.header("🧪 발표용 시뮬레이션")
 st.sidebar.toggle("시뮬레이션 모드", key="simulation_mode", disabled=bool(st.session_state.get("qa_case")), help="실제 기록과 별도 보관되는 가상 데이터를 사용합니다.")
 if st.session_state.simulation_mode:
     st.sidebar.success("가상 데이터 모드: 실제 기록과 분리되어 있어요.")
+    # 발표용: 사용자 유형을 일반 시연 데이터로 불러와 모든 탭·기능을 그대로 사용합니다.
+    if not st.session_state.get("qa_case"):
+        st.sidebar.subheader("👥 시연 사용자 유형")
+        persona_now = (st.session_state.get("persona_demo") or {}).get("case")
+        persona_choice = st.sidebar.selectbox("사용자 유형 선택", QA_CASES, index=QA_CASES.index(persona_now) if persona_now in QA_CASES else 0, key="persona_choice")
+        if st.sidebar.button("이 사용자로 시연 시작", use_container_width=True, type="primary"):
+            apply_persona(persona_choice)
+        if persona_now:
+            st.sidebar.info(f"현재 시연 사용자: **{persona_now}**  \n건강정보·기록·목표·알림을 일반 시연처럼 사용할 수 있어요.")
+            if st.sidebar.button("원래 시연 데이터로 복귀", use_container_width=True):
+                restore_persona()
+    # 자동 검증용 QA 고정 모드는 개발자 모드(?dev=1)에서만 표시합니다.
     if DEV_MODE:
-        qa_choice = st.sidebar.selectbox("사용자 유형별 자동 테스트", QA_CASES)
+        qa_choice = st.sidebar.selectbox("사용자 유형별 자동 테스트 (QA 고정)", QA_CASES)
         if st.sidebar.button("자동 테스트 시나리오 적용", use_container_width=True):
             load_qa_case(qa_choice)
     if st.session_state.get("qa_case"):
@@ -406,6 +492,11 @@ def sensor_records():
         return {}, None
     if st.session_state.get("qa_case"):
         return dict(st.session_state.qa_sensors), None
+    persona = st.session_state.get("persona_demo") or {}
+    if persona.get("case"):
+        # 시연 사용자 유형의 가상 센서값만 사용(아이폰 수신값과 섞지 않음)
+        today_iso = date.today().isoformat()
+        return {d: r for d, r in persona.get("sensors", {}).items() if d <= today_iso}, None
     records = dict(st.session_state.get("sensor_seed", {}))
     try:
         if SENSOR_FILE.exists():
